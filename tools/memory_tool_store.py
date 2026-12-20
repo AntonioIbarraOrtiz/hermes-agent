@@ -47,7 +47,12 @@ def _ambiguous_boundaries(entries: list[str]) -> bool:
     # Match universal newlines on read. A final "\n§" is valid until a
     # following entry's delimiter supplies the missing newline.
     rows = [s.replace("\r\n", "\n").replace("\r", "\n") for s in entries]
-    return bool(rows) and ENTRY_DELIMITER.join(rows).split(ENTRY_DELIMITER) != rows
+    # Check both the immediate write and the next write after the reader
+    # strips entry edges (a patch can leave whitespace after a terminal §).
+    for state in (rows, [row.strip() for row in rows]):
+        if state and ENTRY_DELIMITER.join(state).split(ENTRY_DELIMITER) != state:
+            return True
+    return False
 
 
 _BOUNDARY_ERROR = "A line containing only § would split a memory entry on reload. Put § inline or use separate entries."
@@ -677,9 +682,9 @@ class MemoryStore:
                     f"Applying all {len(operations)} operations {_over_limit(new_total, limit)} more. Add "
                     f"removes or shortening patches of other stale entries to the same batch, then retry."),
                     "over_budget")
+            if _ambiguous_boundaries(working):
+                return self._batch_failure(target, _BOUNDARY_ERROR, "invalid_args")
             if not commit:
-                if _ambiguous_boundaries(working):
-                    return self._batch_failure(target, _BOUNDARY_ERROR, "invalid_args")
                 return {"success": True, "matched_entries": matched}
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
             # match the "Operation N" error numbering the model sees for failed ops.

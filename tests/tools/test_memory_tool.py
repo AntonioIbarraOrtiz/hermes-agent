@@ -410,8 +410,9 @@ class TestMemoryStorePersistence:
         path = store._path_for(target)
         before = path.read_bytes()
         ops = [{"action": "add", "content": "right"}]
-        for apply in (store.resolve_batch_entries, store.apply_batch):
-            assert not apply(target, ops)["success"]
+        refusal = store.resolve_batch_entries(target, ops)
+        assert not refusal["success"] and "§" in refusal["error"]
+        assert store.apply_batch(target, ops) == refusal
         assert not store.add(target, "right")["success"]
         assert path.read_bytes() == before
         store.load_from_disk()
@@ -419,13 +420,19 @@ class TestMemoryStorePersistence:
 
     def test_delimiter_created_by_patch_checks_final_entries_only(self, store):
         assert store.add("memory", "a\nx\nb")["success"]
+        assert store.add("memory", "sibling")["success"]
+        assert not store.patch("memory", "x\nb", "§ ")["success"]
+        for sep in ("\n§\n", "\r\n§\r\n", "\r§\r"):
+            assert not store.replace("memory", "sibling", "c" + sep + "d")["success"]
+            assert not store.patch("memory", "sibling", "c" + sep + "d")["success"]
         op = {"action": "patch", "old_text": "x", "new_text": "§"}
         assert not store.patch("memory", "x", "§")["success"]
-        assert not store.apply_batch("memory", [op])["success"]
+        refusal = store.resolve_batch_entries("memory", [op])
+        assert not refusal["success"] and store.apply_batch("memory", [op]) == refusal
         repair = {"action": "patch", "old_text": "§", "new_text": "§ 2"}
         assert store.apply_batch("memory", [op, repair])["success"]
         store.load_from_disk()
-        assert store._entries_for("memory") == ["a\n§ 2\nb"]
+        assert store._entries_for("memory") == ["a\n§ 2\nb", "sibling"]
 
     def test_save_and_load_roundtrip(self, tmp_path, monkeypatch):
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
