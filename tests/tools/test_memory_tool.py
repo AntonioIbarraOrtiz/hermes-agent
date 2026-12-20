@@ -413,6 +413,11 @@ class TestMemoryStorePersistence:
         valid = {"action": "patch", "old_text": "x", "content": "y"}
         assert _pin_matched_entries(store, valid) is None
         assert valid["matched_entry"] == "a\nx\nb"
+        assert _pin_matched_entries(store, dict(action="patch", old_text="x", content=7)) is None
+        store.memory_char_limit = 2
+        shrink = dict(action="patch", old_text="a\nx\nb", content="a")
+        assert _pin_matched_entries(store, shrink)
+        assert not list(store._path_for("memory").parent.glob("*.bak.*"))
         store.load_from_disk()
         assert store.memory_entries == ["a\nx\nb"]
 

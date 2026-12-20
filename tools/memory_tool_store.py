@@ -393,7 +393,7 @@ class MemoryStore:
                    usage=self._usage(target),
                    **({"closest_entries": closest_entries} if closest_entries else {})))
 
-    def _mutate(self, target: str, mutate, *, skip_drift: bool = False) -> dict[str, Any]:
+    def _mutate(self, target: str, mutate, *, skip_drift: bool = False, preview: bool = False) -> dict[str, Any]:
         """Lock, re-read from disk, run ``mutate(entries, limit)`` -> ``(new_entries, message)``
         or an error dict, then persist and return the success response. The reload aborts
         on an existing-but-unreadable file (even append-only ``add`` rewrites the whole
@@ -420,7 +420,7 @@ class MemoryStore:
             if isinstance(result, dict):
                 # Over budget beside an oversized entry: that entry is the obstacle, so report
                 # the drift (with its snapshot) rather than a budget the model cannot meet.
-                if oversized and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
+                if oversized and not preview and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
             if _ambiguous_boundaries(result[0]):
@@ -429,6 +429,12 @@ class MemoryStore:
             # An oversized entry is either free text appended without a delimiter or an entry written before the limit was lowered. Pruning is the way
             # back under a lowered limit, so a write that only deletes entries proceeds; one that
             # drops an oversized entry keeps the snapshot first, as it may hold appended text.
+            if preview:
+                # Run the actual single-write closure without changing files or
+                # creating drift backups. Approval rechecks under a fresh lock.
+                if oversized and not set(result[0]) <= set(before):
+                    return _error("An oversized entry must be pruned before editing memory.", "invalid_args")
+                return {"success": True, **extra_fields}
             if oversized:
                 if not set(result[0]) <= set(before):
                     return _drift_error(path, self._drift_backup(target, raw))
@@ -446,7 +452,7 @@ class MemoryStore:
             _LAST_COMMITTED_SCOPE_VERSION.set(_entries_version(result[0]))
             return self._success_response(target, result[1], **extra_fields)
 
-    def add(self, target: str, content: str) -> dict[str, Any]:
+    def add(self, target: str, content: str, *, preview: bool = False) -> dict[str, Any]:
         """Append a new entry. Returns error if it would exceed the char limit."""
         content = content.strip()
         if not content:
@@ -462,7 +468,7 @@ class MemoryStore:
             return entries + [content], "Entry added."
         # Append-only: skip the drift guard (appending never clobbers foreign
         # content) but still refuse a failed read — add rewrites the WHOLE file.
-        return self._mutate(target, _add, skip_drift=True)
+        return self._mutate(target, _add, skip_drift=True, preview=preview)
 
     def replace(self, target: str, old_text: str, new_content: str,
                 matched_entry: Optional[str] = None) -> dict[str, Any]:
@@ -479,7 +485,7 @@ class MemoryStore:
         return self._edit(target, old_text.strip(), new_content, matched_entry)
 
     def patch(self, target: str, old_text: str, new_text: str,
-              matched_entry: Optional[str] = None) -> dict[str, Any]:
+              matched_entry: Optional[str] = None, *, preview: bool = False) -> dict[str, Any]:
         """Find the entry containing *old_text* and replace that one span with *new_text*;
         the rest of the entry is preserved verbatim. This is the partial-edit shape
         ``replace`` deliberately is not (replace overwrites the WHOLE entry). A span that
@@ -489,10 +495,10 @@ class MemoryStore:
         if new_text is None or not str(new_text).strip():
             return _error(f"new_text cannot be empty. {PATCH_DROP_HINT}", "missing_content")
         # The span keeps its whitespace: it is part of the text being replaced ("tea " -> "coffee ").
-        return self._patch(target, old_text, str(new_text), matched_entry)
+        return self._patch(target, old_text, str(new_text), matched_entry, preview=preview)
 
     def _patch(self, target: str, old_text: str, new_text: str,
-               matched_entry: Optional[str] = None) -> dict[str, Any]:
+               matched_entry: Optional[str] = None, *, preview: bool = False) -> dict[str, Any]:
         """Locked find-and-splice inside the matched entry (#124582)."""
         def _apply(entries, limit):
             idx = self._locate(entries, old_text, "patch", matched_entry)
@@ -511,7 +517,7 @@ class MemoryStore:
                     f"(see current_entries below), then retry — all in this turn."))
             return patched, "Entry patched.", {
                 "patched_entry_before": before, "patched_entry_after": after}
-        return self._mutate(target, _apply)
+        return self._mutate(target, _apply, preview=preview)
 
     def remove(self, target: str, old_text: str, matched_entry: Optional[str] = None) -> dict[str, Any]:
         """Remove the entry containing old_text substring."""
