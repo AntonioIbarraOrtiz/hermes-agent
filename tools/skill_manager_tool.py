@@ -782,14 +782,16 @@ _ACTION_HANDLERS = {
 
 
 def _record_success(action, name, result, *, file_path, absorbed_into, task_id,
-                    session_id, ledger_before, pending) -> None:
+                    session_id, ledger_before, ledger_target, pending) -> None:
     """Best-effort post-mutation side effects (never break the tool): ledger, prompt-cache
     clear, curator telemetry (which fires ``on_skill_lifecycle`` for plugins)."""
     # Snapshot now: another operation may change this same file before commit.
     ledger_entry = None
     with suppress(Exception):
         if skill_ledger.ledger_enabled():
-            post = _find_skill(name)
+            # An edit can change its own display name. Snapshot the same
+            # package on both sides, not whatever now answers to the alias.
+            post = _find_skill(name) if action == "create" else ledger_target
             evidence = ({"absorbed_into": absorbed_into, "archived": bool(result.get("_archived"))}
                         if action == "delete" else {})
             evidence.update({k: v for k, v in (("session_id", session_id), ("file_path", file_path)) if v})
@@ -860,7 +862,7 @@ def skill_manage(
         # complete it from the newest curator backup or a restore is hollow.
         # Audit ledger (tracker #79686 P3): capture the pre-mutation state of the skill directory so every
         # mutation — any actor — lands in the append-only JSONL ledger with before/after blobs.
-        _ledger_before = None
+        _pre = _ledger_before = None
         with suppress(Exception):
             _pre = _find_skill(name)
             _ledger_before = skill_ledger.capture_before(
@@ -873,7 +875,8 @@ def skill_manage(
         if result.get("success"):
             _record_success(
                 action, name, result, file_path=file_path, absorbed_into=absorbed_into,
-                task_id=task_id, session_id=session_id, ledger_before=_ledger_before, pending=_pending)
+                task_id=task_id, session_id=session_id, ledger_before=_ledger_before,
+                ledger_target=None if action == "delete" else _pre, pending=_pending)
     return json.dumps(result, ensure_ascii=False)
 
 

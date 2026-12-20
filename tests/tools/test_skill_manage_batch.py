@@ -43,6 +43,27 @@ class TestSkillManageBatch(unittest.TestCase):
             op.setdefault("name", name)
         return json.loads(self.smt.skill_manage(action="", name="", operations=ops))
 
+    def test_undo_display_rename_preserves_later_support_edit(self):
+        from pathlib import Path
+        from tools import skill_ledger
+
+        folder = Path(self.home) / "skills" / "alpha"
+        (folder / "references").mkdir(parents=True)
+        note = folder / "references" / "note.md"
+        note.write_text("before")
+        marker = folder / "SKILL.md"
+        marker.write_text(SK.format(n="first"))
+        result = self._call("first", [
+            dict(action="patch", old_string="name: first", new_string="name: fresh"),
+            dict(action="write_file", name="alpha", file_path="references/note.md", file_content="later"),
+        ])
+        self.assertTrue(result["success"], result)
+        rename, = skill_ledger.list_entries("first")
+        ok, message = skill_ledger.rollback_entry(rename["id"])
+        self.assertTrue(ok, message)
+        self.assertEqual(marker.read_text(), SK.format(n="first"))
+        self.assertEqual(note.read_text(), "later")
+
     def test_create_plus_files_atomic(self):
         r = self._call("probe", [
             {"action": "create", "content": SK.format(n="probe")},
