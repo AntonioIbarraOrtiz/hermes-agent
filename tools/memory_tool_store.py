@@ -170,6 +170,9 @@ def _patch_entry(entry: str, old_text: str, new_text: str) -> tuple[Optional[str
     Single and batch patches both go through here, so they share one rule."""
     if (count := _span_occurrences(entry, old_text)) > 1:
         return None, _repeated_span_message(old_text, count), "ambiguous"
+    if not count:
+        return None, ("No exact match for old_text in the selected entry. Copy the exact span from the "
+                      "current entry, including spaces, line breaks and punctuation, then retry."), "no_match"
     patched = entry.replace(old_text, new_text, 1)
     if patched == entry:
         return None, f"Patch is a no-op: '{old_text}' -> '{new_text}' leaves the entry unchanged.", "invalid_args"
