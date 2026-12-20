@@ -402,6 +402,19 @@ class TestMemoryConsolidationGracefulDegrade:
 
 
 class TestMemoryStorePersistence:
+    @pytest.mark.parametrize("old, new", [("l", "L"), ("h", "h"), ("absent", "x"), ("h", "too long")])
+    def test_preview_counts_each_refusal_once_and_duplicate_is_neutral(self, store, old, new):
+        from tools.memory_tool import _pin_matched_entries
+
+        store.memory_char_limit = 6
+        assert store.add("memory", "hello")["success"]
+        for attempt in range(4):
+            if attempt == 3:
+                assert _pin_matched_entries(store, dict(action="add", content="hello")) is None
+            error = _pin_matched_entries(store, dict(action="patch", old_text=old, content=new))
+            assert json.loads(error).get("done", False) == (attempt == 3)
+        assert store._path_for("memory").read_bytes() == b"hello"
+
     def test_single_write_preflight_checks_boundaries_before_staging(self, store):
         from tools.memory_tool import _pin_matched_entries
 

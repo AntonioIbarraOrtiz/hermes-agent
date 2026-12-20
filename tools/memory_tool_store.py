@@ -416,15 +416,21 @@ class MemoryStore:
             before = list(dict.fromkeys(self._parse_entries(raw)))
             self._set_entries(target, before)
             FAILURE_CLASS.set("other")  # read below: only this closure's refusal counts
+            failures = self._consolidation_failures
             result = mutate(self._entries_for(target), self._char_limit(target))
             if isinstance(result, dict):
+                # Misses and budget errors already count themselves. Other
+                # rejected proposals must consume exactly one attempt too.
+                if preview and not result.get("success") and self._consolidation_failures == failures:
+                    return self._consolidation_failure(result)
                 # Over budget beside an oversized entry: that entry is the obstacle, so report
                 # the drift (with its snapshot) rather than a budget the model cannot meet.
                 if oversized and not preview and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
             if _ambiguous_boundaries(result[0]):
-                return _error(_BOUNDARY_ERROR, "invalid_args")
+                error = _error(_BOUNDARY_ERROR, "invalid_args")
+                return self._consolidation_failure(error) if preview else error
             extra_fields = dict(result[2]) if len(result) > 2 else {}
             # An oversized entry is either free text appended without a delimiter or an entry written before the limit was lowered. Pruning is the way
             # back under a lowered limit, so a write that only deletes entries proceeds; one that
@@ -433,7 +439,8 @@ class MemoryStore:
                 # Run the actual single-write closure without changing files or
                 # creating drift backups. Approval rechecks under a fresh lock.
                 if oversized and not set(result[0]) <= set(before):
-                    return _error("An oversized entry must be pruned before editing memory.", "invalid_args")
+                    return self._consolidation_failure(_error(
+                        "An oversized entry must be pruned before editing memory.", "invalid_args"))
                 return {"success": True, **extra_fields}
             if oversized:
                 if not set(result[0]) <= set(before):
@@ -462,6 +469,8 @@ class MemoryStore:
 
         def _add(entries, limit):
             if content in entries:
+                if preview:  # A staged duplicate is not a committed write.
+                    return {"success": True, "unchanged": True}
                 return self._success_response(target, "Entry already exists (no duplicate added).", unchanged=True)
             if len(ENTRY_DELIMITER.join(entries + [content])) > limit:
                 return self._add_overflow(target, content, limit)
