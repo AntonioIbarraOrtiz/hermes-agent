@@ -72,6 +72,13 @@ def _pin_matched_entries(store: MemoryStore, payload: dict[str, Any]) -> Optiona
         if result.get("success"):
             payload["operations"] = [op if entry is None else {**op, "matched_entry": entry}
                                      for op, entry in zip(payload["operations"], result["matched_entries"])]
+    elif payload.get("action") in ("add", "patch"):
+        # Legacy single writes need the same final-state check as operations[]
+        # before we offer them for approval. Keep the original replay shape.
+        op = {key: payload.get(key) for key in ("action", "content", "old_text")}
+        result = store.resolve_batch_entries(target, [op])
+        if result.get("success") and payload["action"] == "patch":
+            payload["matched_entry"] = result["matched_entries"][0]
     elif payload.get("action") in _BG_DELETE_ACTIONS:
         result = store.resolve_entry(target, payload.get("old_text") or "", payload["action"])
         if result.get("success"):

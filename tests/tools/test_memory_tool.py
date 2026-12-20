@@ -402,6 +402,20 @@ class TestMemoryConsolidationGracefulDegrade:
 
 
 class TestMemoryStorePersistence:
+    def test_single_write_preflight_checks_boundaries_before_staging(self, store):
+        from tools.memory_tool import _pin_matched_entries
+
+        assert store.add("memory", "a\nx\nb")["success"]
+        for op in ({"action": "add", "content": "a\n§\nb"},
+                   {"action": "patch", "old_text": "x", "content": "§"}):
+            error = _pin_matched_entries(store, op)
+            assert error and "§" in json.loads(error)["error"]
+        valid = {"action": "patch", "old_text": "x", "content": "y"}
+        assert _pin_matched_entries(store, valid) is None
+        assert valid["matched_entry"] == "a\nx\nb"
+        store.load_from_disk()
+        assert store.memory_entries == ["a\nx\nb"]
+
     @pytest.mark.parametrize("target", ["memory", "user"])
     def test_entry_boundary_survives_reload(self, store, target):
         for sep in ("\n§\n", "\r\n§\r\n", "\r§\r"):
