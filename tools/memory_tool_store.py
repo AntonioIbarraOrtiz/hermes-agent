@@ -43,6 +43,16 @@ _LAST_COMMITTED_SCOPE_VERSION: ContextVar[Optional[str]] = ContextVar(
 _BACKUP_FAILED = " (BACKUP FAILED — file unchanged on disk)"
 
 
+def _ambiguous_boundaries(entries: list[str]) -> bool:
+    # Match universal newlines on read. A final "\n§" is valid until a
+    # following entry's delimiter supplies the missing newline.
+    rows = [s.replace("\r\n", "\n").replace("\r", "\n") for s in entries]
+    return bool(rows) and ENTRY_DELIMITER.join(rows).split(ENTRY_DELIMITER) != rows
+
+
+_BOUNDARY_ERROR = "A line containing only § would split a memory entry on reload. Put § inline or use separate entries."
+
+
 def _entries_version(entries: list[str]) -> str:
     joined = ENTRY_DELIMITER.join(entries)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
@@ -408,6 +418,8 @@ class MemoryStore:
                 if oversized and result.get("success") is False and FAILURE_CLASS.get() == "over_budget":
                     return _drift_error(path, self._drift_backup(target, raw))
                 return result
+            if _ambiguous_boundaries(result[0]):
+                return _error(_BOUNDARY_ERROR, "invalid_args")
             extra_fields = dict(result[2]) if len(result) > 2 else {}
             # An oversized entry is either free text appended without a delimiter or an entry written before the limit was lowered. Pruning is the way
             # back under a lowered limit, so a write that only deletes entries proceeds; one that
@@ -666,6 +678,8 @@ class MemoryStore:
                     f"removes or shortening patches of other stale entries to the same batch, then retry."),
                     "over_budget")
             if not commit:
+                if _ambiguous_boundaries(working):
+                    return self._batch_failure(target, _BOUNDARY_ERROR, "invalid_args")
                 return {"success": True, "matched_entries": matched}
             # op index -> full entry text its replace/remove selected (#117952), 1-based to
             # match the "Operation N" error numbering the model sees for failed ops.

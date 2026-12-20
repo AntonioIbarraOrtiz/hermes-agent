@@ -402,6 +402,31 @@ class TestMemoryConsolidationGracefulDegrade:
 
 
 class TestMemoryStorePersistence:
+    @pytest.mark.parametrize("target", ["memory", "user"])
+    def test_entry_boundary_survives_reload(self, store, target):
+        for sep in ("\n§\n", "\r\n§\r\n", "\r§\r"):
+            assert not store.add(target, "left" + sep + "right")["success"]
+        assert store.add(target, "left\n§")["success"]  # no following entry yet
+        path = store._path_for(target)
+        before = path.read_bytes()
+        ops = [{"action": "add", "content": "right"}]
+        for apply in (store.resolve_batch_entries, store.apply_batch):
+            assert not apply(target, ops)["success"]
+        assert not store.add(target, "right")["success"]
+        assert path.read_bytes() == before
+        store.load_from_disk()
+        assert store._entries_for(target) == ["left\n§"]
+
+    def test_delimiter_created_by_patch_checks_final_entries_only(self, store):
+        assert store.add("memory", "a\nx\nb")["success"]
+        op = {"action": "patch", "old_text": "x", "new_text": "§"}
+        assert not store.patch("memory", "x", "§")["success"]
+        assert not store.apply_batch("memory", [op])["success"]
+        repair = {"action": "patch", "old_text": "§", "new_text": "§ 2"}
+        assert store.apply_batch("memory", [op, repair])["success"]
+        store.load_from_disk()
+        assert store._entries_for("memory") == ["a\n§ 2\nb"]
+
     def test_save_and_load_roundtrip(self, tmp_path, monkeypatch):
         monkeypatch.setattr("tools.memory_tool.get_memory_dir", lambda: tmp_path)
 
