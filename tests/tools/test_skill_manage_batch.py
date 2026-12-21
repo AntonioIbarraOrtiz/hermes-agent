@@ -79,6 +79,23 @@ class TestSkillManageBatch(unittest.TestCase):
         self.assertEqual((folder / "SKILL.md").read_text(), SK.format(n="fresh"))
         self.assertEqual((folder / "references" / "note.md").read_text(), "keep")
 
+    def test_remove_last_file_preserves_undo(self):
+        from pathlib import Path
+        from tools import skill_ledger
+
+        folder = Path(self.home) / "skills" / "solo"
+        folder.mkdir()
+        marker = folder / "SKILL.md"
+        marker.write_text(SK.format(n="solo"))
+        result = self._call("solo", [dict(action="remove_file", file_path="SKILL.md")])
+        self.assertTrue(result["success"], result)
+        self.assertFalse(marker.exists())
+        entry, = skill_ledger.list_entries("solo")
+        self.assertEqual(entry["after"], [])
+        ok, message = skill_ledger.rollback_entry(entry["id"])
+        self.assertTrue(ok, message)
+        self.assertEqual(marker.read_text(), SK.format(n="solo"))
+
     def test_create_plus_files_atomic(self):
         r = self._call("probe", [
             {"action": "create", "content": SK.format(n="probe")},

@@ -522,6 +522,30 @@ def record_mutation(
         return None
 
 
+def prepare_entry(action, result, before, target, absorbed_into, session_id, file_path):
+    """Freeze the delta before the next op; publish only after commit."""
+    # Missing capture is not an empty package. An after-only undo would
+    # otherwise delete the entire skill, including untouched support files.
+    if before is None or (not before and action != "create"):
+        return None
+    try:
+        if not ledger_enabled():
+            return None
+        # Display names can change. Keep the original directory for edits.
+        post_dir = Path(result["skill_md"]).parent if action == "create" else (
+            target["path"] if target else None)
+        after = snapshot_paths(post_dir)
+        if not after and action not in ("remove_file", "delete"):
+            return None
+        evidence = ({"absorbed_into": absorbed_into, "archived": bool(result.get("_archived"))}
+                    if action == "delete" else {})
+        evidence.update({k: v for k, v in (("session_id", session_id), ("file_path", file_path)) if v})
+        return dict(before=before, after=after, evidence=evidence)
+    except Exception:
+        logger.warning("skill_ledger: post-capture failed; skipping undo entry", exc_info=True)
+        return None
+
+
 def capture_before(
     root: Optional[Path], *, complete_package: bool = False, skill: Optional[str] = None,
 ) -> Optional[list[dict[str, str]]]:
