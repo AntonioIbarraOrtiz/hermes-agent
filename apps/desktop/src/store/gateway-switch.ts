@@ -26,7 +26,6 @@ import {
   setCronSessions,
   setCurrentBranch,
   setCurrentCwdTransient,
-  setFreshDraftReady,
   setMessages,
   setMessagingListServer,
   setMessagingPlatformTotals,
@@ -292,7 +291,10 @@ export function wipeSessionListsForGatewaySwitch(): void {
   setActiveSessionId(null)
   setSelectedStoredSessionId(null)
   setMessages([])
-  setFreshDraftReady(true)
+  // Whether the pane is a ready blank draft is the lifecycle's call
+  // (beforeConnectionSwitch): a chat the address still names stays un-bound
+  // so route resume reopens it. Forcing a draft here left that address on a
+  // spinner nothing resolves (#174092).
 
   // The draft workspace belongs to the outgoing backend. Nothing downstream
   // clears it: ensureDefaultWorkspaceCwd only seeds a NON-empty remembered
