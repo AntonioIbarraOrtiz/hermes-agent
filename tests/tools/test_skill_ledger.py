@@ -245,6 +245,24 @@ def test_deleted_skill_recoverable_from_ledger(ledger_env):
     assert skill_md.read_bytes() == original
 
 
+def test_relocation_without_preimage_never_offers_after_only_undo(ledger_env, monkeypatch):
+    from tools import skill_ledger, skill_usage
+
+    assert _create()["success"]
+    root = ledger_env["skills"] / "my-skill"
+    note = root / "references" / "keep.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text("keep")
+    prior = skill_ledger.list_entries("my-skill")
+    monkeypatch.setattr(skill_ledger, "capture_before", lambda *args, **kwargs: None)
+    for move in (skill_usage.archive_skill, skill_usage.restore_skill):
+        ok, message = move("my-skill")
+        assert ok, message
+        assert skill_ledger.list_entries("my-skill") == prior
+    assert (root / "SKILL.md").is_file()
+    assert note.read_text() == "keep"
+
+
 def test_archive_lands_in_ledger_with_curator_actor(ledger_env, monkeypatch):
     from tools import skill_ledger, skill_usage
 
