@@ -788,15 +788,19 @@ def _record_success(action, name, result, *, file_path, absorbed_into, task_id,
     # Snapshot now: another operation may change this same file before commit.
     ledger_entry = None
     with suppress(Exception):
-        if skill_ledger.ledger_enabled():
+        # None means capture failed, not that the package was empty. An
+        # after-only undo would otherwise delete every file in the skill.
+        if ledger_before is not None and skill_ledger.ledger_enabled():
             # An edit can change its own display name. Snapshot the same
             # package on both sides, not whatever now answers to the alias.
-            post = _find_skill(name) if action == "create" else ledger_target
+            post_dir = Path(result["skill_md"]).parent if action == "create" else (
+                ledger_target["path"] if ledger_target else None)
             evidence = ({"absorbed_into": absorbed_into, "archived": bool(result.get("_archived"))}
                         if action == "delete" else {})
             evidence.update({k: v for k, v in (("session_id", session_id), ("file_path", file_path)) if v})
-            ledger_entry = dict(before=ledger_before or [], after=skill_ledger.snapshot_paths(post["path"] if post else None),
-                                evidence=evidence)
+            after = skill_ledger.snapshot_paths(post_dir)
+            if (ledger_before or action == "create") and (after or action == "delete"):
+                ledger_entry = dict(before=ledger_before, after=after, evidence=evidence)
     with suppress(Exception):
         from agent.prompt_builder import clear_skills_system_prompt_cache
         clear_skills_system_prompt_cache(clear_snapshot=True)

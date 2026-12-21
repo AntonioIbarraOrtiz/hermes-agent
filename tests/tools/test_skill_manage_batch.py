@@ -64,6 +64,21 @@ class TestSkillManageBatch(unittest.TestCase):
         self.assertEqual(marker.read_text(), SK.format(n="first"))
         self.assertEqual(note.read_text(), "later")
 
+    def test_missing_before_image_never_publishes_destructive_undo(self):
+        from pathlib import Path
+        from tools import skill_ledger
+
+        folder = Path(self.home) / "skills" / "alpha"
+        (folder / "references").mkdir(parents=True)
+        (folder / "references" / "note.md").write_text("keep")
+        (folder / "SKILL.md").write_text(SK.format(n="first"))
+        with patch.object(skill_ledger, "capture_before", return_value=None):
+            result = self._call("first", [dict(action="patch", old_string="name: first", new_string="name: fresh")])
+        self.assertTrue(result["success"], result)
+        self.assertEqual(skill_ledger.list_entries("first"), [])
+        self.assertEqual((folder / "SKILL.md").read_text(), SK.format(n="fresh"))
+        self.assertEqual((folder / "references" / "note.md").read_text(), "keep")
+
     def test_create_plus_files_atomic(self):
         r = self._call("probe", [
             {"action": "create", "content": SK.format(n="probe")},
