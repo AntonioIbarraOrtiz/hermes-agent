@@ -286,6 +286,28 @@ def test_blob_dedupe_same_content_one_blob(ledger_env):
     assert len(blobs) == 1  # → one blob on disk
 
 
+def test_unreadable_subtree_never_becomes_a_partial_undo(ledger_env, monkeypatch):
+    from tools import skill_ledger
+
+    root = ledger_env["skills"] / "sample"
+    notes = root / "references"
+    notes.mkdir(parents=True)
+    (root / "SKILL.md").write_text("keep")
+    (notes / "note.md").write_text("also keep")
+    scan = os.scandir
+
+    def denied(path):
+        if path == notes or path == str(notes):
+            raise PermissionError("cannot list references")
+        return scan(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", denied)
+        assert skill_ledger.capture_before(root) is None
+    assert len(skill_ledger.capture_before(root)) == 2
+    assert skill_ledger.capture_before(root / "absent") == []
+
+
 def test_snapshot_paths_skips_transient_dirs(ledger_env):
     """Transient local artifacts (venv, node_modules, caches, .git) never reach
     the manifest or the blob store — sweeping them in grows the blob dir
