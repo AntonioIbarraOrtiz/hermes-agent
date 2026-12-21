@@ -49,13 +49,15 @@ describe('deriveTimelineEntries', () => {
   })
 
   it('drops blanks and background-process notifications', () => {
+    // A notice the gateway marked hydrates as a system row; a typed look-alike stays a prompt.
     expect(
       deriveTimelineEntries([
         { id: 'u1', role: 'user', text: '   ' },
-        { id: 'u2', role: 'user', text: '[IMPORTANT: Background process 123 finished]' },
-        { id: 'u3', role: 'user', text: 'real prompt' }
+        { id: 'u2', role: 'system', text: 'Background process 123 finished' },
+        { id: 'u3', role: 'user', text: 'real prompt' },
+        { id: 'u4', role: 'user', text: '[IMPORTANT: Background process docs need revision.]' }
       ]).map(e => e.id)
-    ).toEqual(['u3'])
+    ).toEqual(['u3', 'u4'])
   })
 })
 
@@ -79,7 +81,7 @@ describe('sameTimelineEntries', () => {
     const withNoise = deriveTimelineEntries([
       { id: 'u1', role: 'user', text: 'first' },
       { id: 'u2', role: 'user', text: 'second' },
-      { id: 'u3', role: 'user', text: '[IMPORTANT: Background process 7 finished]' }
+      { id: 'u3', role: 'system', text: 'Background process 7 finished' }
     ])
 
     expect(sameTimelineEntries(rail, withNoise)).toBe(true)
