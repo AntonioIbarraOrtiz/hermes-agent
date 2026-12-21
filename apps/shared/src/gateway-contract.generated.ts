@@ -6148,6 +6148,7 @@ export interface CanonicalBotDeliverParams {
   session_id?: string | null
   author?: Record<string, unknown> | null
   notification_category?: string | null
+  presentation?: string | null
 }
 export interface CanonicalBotCancelParams {
   profile?: string | null
