@@ -642,8 +642,16 @@ def rollback_entry(entry_id: str) -> tuple[bool, str]:
     # Safety entry: CURRENT state of every touched path, so the rollback itself is undoable.
     touched = {str(i["path"]) for i in before + after if i.get("path")}
     try:
-        safety_before = [{"path": p, "sha256": _store_blob(Path(p).read_bytes())}
-                         for p in sorted(touched) if Path(p).is_file()]
+        safety_before = []
+        for p in sorted(touched):
+            # is_file() also returns False on permission and I/O failures.
+            try:
+                mode = Path(p).stat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):
+                raise OSError(f"expected a regular file at {p}")
+            safety_before.append({"path": p, "sha256": _store_blob(Path(p).read_bytes())})
         safety_id = append_entry(
             "pre-rollback", entry.get("skill", "?"), before=safety_before, after=safety_before,
             evidence={"rollback_target": entry_id})

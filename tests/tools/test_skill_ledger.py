@@ -366,6 +366,30 @@ def test_snapshot_paths_keeps_file_named_like_transient_dir(ledger_env):
     assert "SKILL.md" in rel
 
 
+def test_rollback_aborts_when_current_file_stat_fails(ledger_env, monkeypatch):
+    from tools import skill_ledger
+
+    assert _create()["success"]
+    marker = ledger_env["skills"] / "my-skill" / "SKILL.md"
+    entry = skill_ledger.list_entries("my-skill")[0]
+    marker.write_text("later revision")
+    original = os.stat
+    failed = []
+
+    def transient(path, *args, **kwargs):
+        if path == marker and not failed:
+            failed.append(path)
+            raise PermissionError("cannot inspect current revision")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "stat", transient)
+        ok, msg = skill_ledger.rollback_entry(entry["id"])
+    assert failed and not ok and "safety capture failed" in msg
+    assert marker.read_text() == "later revision"
+    assert skill_ledger.list_entries("my-skill") == [entry]
+
+
 def test_rollback_fails_closed_when_safety_capture_fails(ledger_env, monkeypatch):
     """If the pre-rollback safety ledger entry can't be written, the rollback
     must abort with nothing changed (consistent with #63366)."""
