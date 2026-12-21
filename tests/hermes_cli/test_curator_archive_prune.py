@@ -131,6 +131,39 @@ def test_purge_only_removes_archives_with_retained_undo(tmp_path, monkeypatch):
     assert (archive / "bravo" / "scripts" / "run").read_bytes() == b"\x00\xff"
 
 
+def test_purge_skips_unreadable_subtree_and_link_without_checkpointing_them(tmp_path, monkeypatch):
+    import os
+    from hermes_cli import curator
+    from tools import skill_ledger
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    archive = tmp_path / "skills" / ".archive"
+    blocked = archive / "blocked" / "scripts"
+    outside = tmp_path / "outside"
+    for folder in (blocked.parent, archive / "good", outside):
+        (folder / "scripts").mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes(b"guide")
+        (folder / "scripts" / "run").write_bytes(b"keep")
+        os.utime(folder, (1, 1))
+    try:
+        (archive / "linked").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pass  # Still exercise a failed nested scan on hosts without symlinks.
+    scan = os.scandir
+
+    def checked(path):
+        if path == blocked:
+            raise PermissionError("cannot read scripts")
+        return scan(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "scandir", checked)
+        assert curator.cli_main(["purge", "--yes", "--days", "30"]) == 1
+    assert (blocked / "run").read_bytes() == (outside / "scripts" / "run").read_bytes() == b"keep"
+    assert not (archive / "good").exists()
+    assert [row["skill"] for row in skill_ledger.list_entries()] == ["good"]
+
+
 def test_empty_purge_undo_cannot_restore_backup_into_live_skill(tmp_path, monkeypatch):
     from agent import curator_backup
     from hermes_cli import curator

@@ -517,11 +517,20 @@ def _cmd_purge(args) -> int:
         at = skill_usage._parse_iso_timestamp(rec.get("archived_at")) if archived else None
         return max(at.timestamp(), p.stat().st_mtime) if at else p.stat().st_mtime
 
-    candidates = sorted(
-        p for p in archive_root.iterdir() if p.is_dir() and _archived_ts(p) < cutoff)
+    # Never inspect or checkpoint a linked tree that rmtree cannot remove.
+    import stat
+    candidates = []
+    skipped = 0
+    for p in sorted(archive_root.iterdir()):
+        mode = p.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            print(f"curator: skipped {p.name}: archive is a symbolic link")
+            skipped += 1
+        elif stat.S_ISDIR(mode) and _archived_ts(p) < cutoff:
+            candidates.append(p)
     if not candidates:
         print(f"curator: no archived skills older than {ttl_days}d.")
-        return 0
+        return int(bool(skipped))
     print(f"Archived skills older than {ttl_days}d:")
     for p in candidates:
         print(f"  {p.name}")
@@ -542,7 +551,7 @@ def _cmd_purge(args) -> int:
             print(f"curator: failed to purge {p.name} (possibly partial): {e}")
             continue
         purged += 1
-    failed = len(candidates) - purged
+    failed = skipped + len(candidates) - purged
     recovery = f"{attempted} recovery checkpoint(s) verified." if enabled else "Ledger disabled; no ledger undo."
     print(f"curator: purged {purged} archived skill(s); {failed} skipped or failed. {recovery}")
     return int(bool(failed))
