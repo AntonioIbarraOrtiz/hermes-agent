@@ -164,6 +164,33 @@ def test_purge_skips_unreadable_subtree_and_link_without_checkpointing_them(tmp_
     assert [row["skill"] for row in skill_ledger.list_entries()] == ["good"]
 
 
+def test_purge_holds_ledger_lock_through_removal(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import pytest
+    from hermes_cli import curator
+
+    fcntl = pytest.importorskip("fcntl")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "skills"
+    archive = root / ".archive" / "alpha"
+    archive.mkdir(parents=True)
+    (archive / "SKILL.md").write_bytes(b"guide")
+    os.utime(archive, (1, 1))
+    remove = shutil.rmtree
+
+    def check_lock(path):
+        with (root / ".locks" / "ledger.lock").open("a+") as writer:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        remove(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(shutil, "rmtree", check_lock)
+        assert curator.cli_main(["purge", "--yes", "--days", "30"]) == 0
+    assert not archive.exists()
+
+
 def test_empty_purge_undo_cannot_restore_backup_into_live_skill(tmp_path, monkeypatch):
     from agent import curator_backup
     from hermes_cli import curator

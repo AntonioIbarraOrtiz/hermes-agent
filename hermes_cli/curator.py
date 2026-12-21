@@ -452,7 +452,7 @@ def _cmd_ledger(args) -> int:
 
 
 def _purge_checkpoints(candidates, ttl_days):
-    """Yield only archives with a readable checkpoint after this batch's size maintenance."""
+    """Record planned deletions before checking which checkpoints survived retention."""
     from tools import skill_ledger
 
     # Snapshot the actual archive, not a same-name package from a live-tree backup.
@@ -471,6 +471,13 @@ def _purge_checkpoints(candidates, ttl_days):
             print(f"curator: skipped {p.name}: recovery record failed")
             continue
         planned.append((p, key, before))
+
+    return planned
+
+
+def _verified_purge_archives(planned):
+    """Caller holds the ledger lock until removal of all verified archives."""
+    from tools import skill_ledger
 
     saved = {r["id"]: r for r in skill_ledger.list_entries() if isinstance(r.get("id"), str)}
     for p, key, before in planned:
@@ -541,16 +548,21 @@ def _cmd_purge(args) -> int:
         f"Permanently delete {len(candidates)} archived skill(s)? [y/N] "):
         return 1
     enabled = skill_ledger.ledger_enabled()
-    ready = _purge_checkpoints(candidates, ttl_days) if enabled else candidates
-    purged = attempted = 0
-    for p in ready:
-        attempted += 1
-        try:
-            shutil.rmtree(p)
-        except OSError as e:
-            print(f"curator: failed to purge {p.name} (possibly partial): {e}")
-            continue
-        purged += 1
+    from contextlib import nullcontext
+    planned = _purge_checkpoints(candidates, ttl_days) if enabled else []
+    # A concurrent append can trim an already verified row. Serialize the final
+    # ledger read through removal, but leave slow snapshot capture outside.
+    with skill_ledger._ledger_lock() if enabled else nullcontext():
+        ready = _verified_purge_archives(planned) if enabled else candidates
+        purged = attempted = 0
+        for p in ready:
+            attempted += 1
+            try:
+                shutil.rmtree(p)
+            except OSError as e:
+                print(f"curator: failed to purge {p.name} (possibly partial): {e}")
+                continue
+            purged += 1
     failed = skipped + len(candidates) - purged
     recovery = f"{attempted} recovery checkpoint(s) verified." if enabled else "Ledger disabled; no ledger undo."
     print(f"curator: purged {purged} archived skill(s); {failed} skipped or failed. {recovery}")

@@ -191,7 +191,7 @@ skills:
 
 Archived skills are kept forever by default. If you want `~/.hermes/skills/.archive/` bounded, set a TTL and purge explicitly — purging never runs automatically.
 
-With the ledger enabled, purge saves the archived files and verifies each recovery checkpoint before attempting deletion. If a checkpoint fails or is evicted during the batch, that archive stays in place. A checkpoint records an attempt, not proof of deletion. If deletion fails partway through, use `hermes curator rollback <id>` with the printed checkpoint ID while it is still in the ledger. Purge continues with other archives and exits nonzero if any were skipped or failed.
+With the ledger enabled, purge saves the archived files and verifies each recovery checkpoint before attempting deletion. If a checkpoint fails or is evicted before final verification, that archive stays in place. On systems with file locking, ledger maintenance waits for verified deletions to finish. Later writes can still evict old checkpoints. A checkpoint records an attempt, not proof of deletion. If deletion fails partway through, use `hermes curator rollback <id>` with the printed checkpoint ID while it is still in the ledger. Purge continues with other archives and exits nonzero if any were skipped or failed.
 
 With `skills.ledger: false`, purge deletes without ledger undo.
 

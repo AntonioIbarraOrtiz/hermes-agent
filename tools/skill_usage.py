@@ -79,7 +79,9 @@ def skill_file_lock(lock_path: Path):
     held = getattr(_held_locks, "paths", None)
     if held is None:
         held = _held_locks.paths = set()
-    if (fcntl is None and msvcrt is None) or lock_path in held:
+    # A fork copies thread-local state, not ownership of the parent's critical section.
+    owner = (os.getpid(), lock_path)
+    if (fcntl is None and msvcrt is None) or owner in held:
         yield
         return
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,11 +89,11 @@ def skill_file_lock(lock_path: Path):
         lock_path.write_text(" ", encoding="utf-8")  # msvcrt needs a non-empty byte range to lock
     with open(lock_path, "r+" if msvcrt else "a+", encoding="utf-8") as fd:
         _flock(fd, True)
-        held.add(lock_path)
+        held.add(owner)
         try:
             yield
         finally:
-            held.discard(lock_path)
+            held.discard(owner)
             with suppress(OSError, IOError):
                 _flock(fd, False)
 
