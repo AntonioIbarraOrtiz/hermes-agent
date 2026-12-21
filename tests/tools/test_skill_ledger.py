@@ -412,6 +412,23 @@ def test_rollback_reports_failed_removal_and_keeps_safety_copy(ledger_env, monke
     assert skill_ledger.read_blob(safety["before"][0]["sha256"]) == current
 
 
+@pytest.mark.parametrize("action", ["archive", "restore"])
+@pytest.mark.parametrize("missing", ["before", "after"])
+def test_historical_move_requires_both_snapshots(ledger_env, action, missing):
+    from tools import skill_ledger
+
+    path = ledger_env["skills"] / "kept.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("keep")
+    snapshot = skill_ledger.snapshot_paths(path)
+    key = skill_ledger.append_entry(action, "sample", [] if missing == "before" else snapshot,
+                                    [] if missing == "after" else snapshot)
+    rows = skill_ledger.list_entries()
+    ok, message = skill_ledger.rollback_entry(key)
+    assert not ok and "incomplete relocation" in message
+    assert path.read_text() == "keep" and skill_ledger.list_entries() == rows
+
+
 def test_rollback_fails_closed_when_safety_capture_fails(ledger_env, monkeypatch):
     """If the pre-rollback safety ledger entry can't be written, the rollback
     must abort with nothing changed (consistent with #63366)."""

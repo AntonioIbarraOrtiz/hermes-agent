@@ -619,6 +619,10 @@ def rollback_entry(entry_id: str) -> tuple[bool, str]:
     entry = get_entry(entry_id)
     if entry is None:
         return False, f"no ledger entry with id '{entry_id}'"
+    # A move cannot be a creation or deletion. Reject one-sided legacy rows
+    # before backup enrichment can mask the missing observation.
+    if entry.get("action") in ("archive", "restore") and not (entry.get("before") and entry.get("after")):
+        return False, "refusing rollback: incomplete relocation history; no files changed"
     if path_err := _validate_entry_paths(entry):
         return False, f"refusing rollback: {path_err}"
     before = list(entry.get("before") or [])
