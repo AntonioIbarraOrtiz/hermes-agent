@@ -451,10 +451,42 @@ def _cmd_ledger(args) -> int:
     return 0
 
 
+def _purge_checkpoints(candidates, ttl_days):
+    """Yield only archives with a readable checkpoint after this batch's size maintenance."""
+    from tools import skill_ledger
+
+    # Snapshot the actual archive, not a same-name package from a live-tree backup.
+    # Publish all checkpoints first: the next append may evict an earlier one.
+    planned = []
+    for p in candidates:
+        before = skill_ledger.capture_before(p)
+        if not before:
+            reason = "capture failed" if before is None else "no recoverable files"
+            print(f"curator: skipped {p.name}: {reason}")
+            continue
+        key = skill_ledger.append_entry(
+            "purge-checkpoint", p.name, before=before, after=[], actor="user",
+            evidence={"ttl_days": ttl_days})
+        if not key:
+            print(f"curator: skipped {p.name}: recovery record failed")
+            continue
+        planned.append((p, key, before))
+
+    saved = {r["id"]: r for r in skill_ledger.list_entries() if isinstance(r.get("id"), str)}
+    for p, key, before in planned:
+        row = saved.get(key, {})
+        if (row.get("action") != "purge-checkpoint" or row.get("skill") != p.name
+                or row.get("before") != before or row.get("after") != []
+                or any(skill_ledger.read_blob(i["sha256"]) is None for i in before)):
+            print(f"curator: skipped {p.name}: recovery unavailable after ledger maintenance")
+            continue
+        print(f"curator: {p.name} recovery checkpoint {key}")
+        yield p
+
+
 def _cmd_purge(args) -> int:
     """Delete archived skills older than curator.archive_ttl_days. Explicit only — never
-    automatic; each purged skill is captured (before-blobs) and recorded as a 'purge' ledger
-    entry, so even a purge is auditable and blob-recoverable."""
+    automatic. Unless the ledger is disabled, checkpoint before attempting removal."""
     import shutil
     import time
     from hermes_cli.config import cfg_get, load_config
@@ -499,20 +531,21 @@ def _cmd_purge(args) -> int:
     if not getattr(args, "yes", False) and not _confirm(
         f"Permanently delete {len(candidates)} archived skill(s)? [y/N] "):
         return 1
-    purged = 0
-    for p in candidates:
-        before = skill_ledger.capture_before(p, complete_package=True, skill=p.name)
+    enabled = skill_ledger.ledger_enabled()
+    ready = _purge_checkpoints(candidates, ttl_days) if enabled else candidates
+    purged = attempted = 0
+    for p in ready:
+        attempted += 1
         try:
             shutil.rmtree(p)
         except OSError as e:
-            print(f"curator: failed to purge {p.name}: {e}")
+            print(f"curator: failed to purge {p.name} (possibly partial): {e}")
             continue
-        skill_ledger.append_entry(
-            "purge", p.name, before=before or [], after=[], actor="user",
-            evidence={"ttl_days": ttl_days})
         purged += 1
-    print(f"curator: purged {purged} archived skill(s). Ledger entries recorded.")
-    return 0
+    failed = len(candidates) - purged
+    recovery = f"{attempted} recovery checkpoint(s) verified." if enabled else "Ledger disabled; no ledger undo."
+    print(f"curator: purged {purged} archived skill(s); {failed} skipped or failed. {recovery}")
+    return int(bool(failed))
 
 
 def _report_rollback(ok: bool, msg: str) -> int:

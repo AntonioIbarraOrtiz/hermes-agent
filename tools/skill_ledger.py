@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tarfile
 import time as _time
 import uuid
@@ -157,6 +158,26 @@ def read_blob(sha256: str) -> Optional[bytes]:
     return None
 
 
+def _snapshot_files(root: Path) -> list[Path]:
+    """A skipped subtree can make undo delete untouched files. Propagate scan errors."""
+    try:
+        mode = root.stat().st_mode
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISDIR(mode):
+        return [root] if stat.S_ISREG(mode) else []
+    pending, files = [root], []
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name not in _SNAPSHOT_EXCLUDE_DIRS:
+                        pending.append(Path(entry.path))
+                elif entry.is_file():
+                    files.append(Path(entry.path))
+    return sorted(files)
+
+
 def snapshot_paths(root: Optional[Path], *, complete_package: bool = False) -> list[dict[str, str]]:
     """{path, sha256} for every file under *root*, each stored as a blob; [] when root is
     None/missing. Transient local artifacts (venvs, node_modules, caches, .git) are
@@ -166,11 +187,7 @@ def snapshot_paths(root: Optional[Path], *, complete_package: bool = False) -> l
     if root is None:
         return []
     root = Path(root)  # gone from disk -> []; the complete_package fill may still recover it
-    files = ([root] if root.is_file()
-             else sorted(p for p in root.rglob("*") if p.is_file()
-                         and not any(part in _SNAPSHOT_EXCLUDE_DIRS
-                                     for part in p.relative_to(root).parts[:-1]))
-             if root.is_dir() else [])
+    files = _snapshot_files(root)
     out = [{"path": str(f), "sha256": _store_blob(f.read_bytes())} for f in files]
     return fill_snapshot_from_curator_backup(root, out) if complete_package else out
 
@@ -582,6 +599,12 @@ def rollback_entry(entry_id: str) -> tuple[bool, str]:
         return False, f"refusing rollback: {path_err}"
     before = list(entry.get("before") or [])
     after = list(entry.get("after") or [])
+    if entry.get("action") in ("purge", "purge-checkpoint"):
+        if not before or after:
+            return False, "refusing rollback: incomplete purge history; no files changed"
+        # Without a destination, historical backup fill would target the LIVE tree.
+        if entry["action"] == "purge" and not _skill_md_parents(before):
+            return False, "refusing rollback: missing archive anchor; no files changed"
     # Historical hollow delete/archive/purge entries (SKILL.md only): fill from the
     # newest curator backup so the complete package is restored. Entry hashes win;
     # only missing paths are added, and the filled set is re-validated.

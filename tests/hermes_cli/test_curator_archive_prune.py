@@ -106,3 +106,43 @@ def test_purge_prefers_recorded_archived_at_over_a_stale_dir_mtime(tmp_path, mon
 # ─── argparse wiring ────────────────────────────────────────────────────────
 
 
+def test_purge_only_removes_archives_with_retained_undo(tmp_path, monkeypatch):
+    import os
+
+    from hermes_cli import curator
+    from tools import skill_ledger
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # Force maintenance to keep only the most recent entry in this batch.
+    (tmp_path / "config.yaml").write_text("skills:\n  ledger_max_bytes: 1\n", encoding="utf-8")
+    archive = tmp_path / "skills" / ".archive"
+    for name in ("alpha", "bravo"):
+        folder = archive / name
+        (folder / "scripts").mkdir(parents=True)
+        (folder / "SKILL.md").write_bytes(name.encode())
+        (folder / "scripts" / "run").write_bytes(b"\x00\xff")
+        os.utime(folder, (1, 1))
+
+    assert curator.cli_main(["purge", "--yes", "--days", "30"]) == 1
+    assert (archive / "alpha" / "SKILL.md").read_bytes() == b"alpha"
+    assert not (archive / "bravo").exists()
+    row, = skill_ledger.list_entries()
+    assert curator.cli_main(["rollback", row["id"], "--yes"]) == 0
+    assert (archive / "bravo" / "scripts" / "run").read_bytes() == b"\x00\xff"
+
+
+def test_empty_purge_undo_cannot_restore_backup_into_live_skill(tmp_path, monkeypatch):
+    from agent import curator_backup
+    from hermes_cli import curator
+    from tools import skill_ledger
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    live = tmp_path / "skills" / "alpha" / "SKILL.md"
+    live.parent.mkdir(parents=True)
+    live.write_bytes(b"old")
+    assert curator_backup.snapshot_skills()
+    live.write_bytes(b"current")
+    entry = skill_ledger.append_entry("purge", "alpha", before=[], after=[])
+    assert entry
+    assert curator.cli_main(["rollback", entry, "--yes"]) == 1
+    assert live.read_bytes() == b"current"
