@@ -22,6 +22,23 @@ export function isPromptMessage(message: ChatMessage): boolean {
   return message.role === 'user' && !isGatewaySystemMarker(message)
 }
 
+/** A live prompt a delivered result started hydrates as a system notice, which the prompt-run
+ *  checks never see: its stored twin is the same notice after the latest prompt. */
+export function noticeAlreadyPersisted(messages: ChatMessage[], live: ChatMessage, latestPromptIndex: number): boolean {
+  if (live.role !== 'system') {
+    return false
+  }
+
+  const text = chatMessageText(live)
+
+  return messages
+    .slice(latestPromptIndex + 1)
+    .some(
+      message =>
+        message.role === 'system' && message.asyncResult === live.asyncResult && chatMessageText(message) === text
+    )
+}
+
 /** Collect the latest turn's contiguous prompt run, excluding `[System:`
  *  gateway notices and skipping live-tail assistant rows. When a committed
  *  assistant reply between `latestPromptIndex` and a later `[System:` marker
