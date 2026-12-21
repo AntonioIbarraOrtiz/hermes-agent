@@ -390,6 +390,28 @@ def test_rollback_aborts_when_current_file_stat_fails(ledger_env, monkeypatch):
     assert skill_ledger.list_entries("my-skill") == [entry]
 
 
+def test_rollback_reports_failed_removal_and_keeps_safety_copy(ledger_env, monkeypatch):
+    from tools import skill_ledger
+
+    assert _create()["success"]
+    marker = ledger_env["skills"] / "my-skill" / "SKILL.md"
+    entry = skill_ledger.list_entries("my-skill")[0]
+    current = marker.read_bytes()
+    original = Path.unlink
+
+    def denied(path, *args, **kwargs):
+        if path == marker:
+            raise PermissionError("cannot remove skill")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    ok, message = skill_ledger.rollback_entry(entry["id"])
+    assert not ok and marker.read_bytes() == current
+    safety, prior = skill_ledger.list_entries("my-skill")
+    assert prior == entry and safety["action"] == "pre-rollback" and safety["id"] in message
+    assert skill_ledger.read_blob(safety["before"][0]["sha256"]) == current
+
+
 def test_rollback_fails_closed_when_safety_capture_fails(ledger_env, monkeypatch):
     """If the pre-rollback safety ledger entry can't be written, the rollback
     must abort with nothing changed (consistent with #63366)."""

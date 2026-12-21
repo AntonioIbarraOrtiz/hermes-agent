@@ -672,11 +672,15 @@ def rollback_entry(entry_id: str) -> tuple[bool, str]:
         p = str(item.get("path", ""))
         if p and p not in before_paths:
             try:
-                if Path(p).is_file():
-                    Path(p).unlink()
-                    removed += 1
+                if not stat.S_ISREG(Path(p).stat().st_mode):
+                    raise OSError(f"expected a regular file at {p}")
+                Path(p).unlink()
+                removed += 1
+            except FileNotFoundError:
+                continue
             except OSError as e:
-                logger.warning("skill_ledger: could not remove %s during rollback: %s", p, e)
+                return False, (f"Rollback incomplete: could not remove {p} ({e}). "
+                               f"Safety entry {safety_id} captured the pre-rollback state.")
     append_entry(
         "rollback", entry.get("skill", "?"), before=safety_before, after=before,
         evidence={"rollback_target": entry_id, "restored": restored, "removed": removed})
