@@ -23,9 +23,17 @@ export function isPromptMessage(message: ChatMessage): boolean {
 }
 
 /** The live prompt's rows under `id`, without a system notice (a delivered result's prompt)
- *  whose stored twin already follows the latest prompt: the prompt-run checks see user rows only. */
-export function unstoredLiveRows(messages: ChatMessage[], live: ChatMessage[], latestPromptIndex: number, id: string) {
-  const stored = messages.slice(latestPromptIndex + 1).filter(message => message.role === 'system')
+ *  whose stored twin this turn already wrote: the prompt-run checks see user rows only. */
+export function unstoredLiveRows(messages: ChatMessage[], live: ChatMessage[], turnStartedAt: unknown, id: string) {
+  const { latestPromptIndex } = latestPromptRunOf(messages, turnStartedAt)
+
+  const stored = messages
+    .slice(latestPromptIndex + 1)
+    .filter(
+      message =>
+        message.role === 'system' &&
+        (typeof turnStartedAt !== 'number' || (message.timestamp ?? -Infinity) >= turnStartedAt)
+    )
 
   return live
     .filter(
