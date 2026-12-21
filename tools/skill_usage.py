@@ -94,8 +94,10 @@ def skill_file_lock(lock_path: Path):
             yield
         finally:
             held.discard(owner)
-            with suppress(OSError, IOError):
-                _flock(fd, False)
+            # A forked child closes its copy but must not unlock the parent's descriptor.
+            if owner[0] == os.getpid():
+                with suppress(OSError, IOError):
+                    _flock(fd, False)
 
 
 def _usage_file_lock():

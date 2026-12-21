@@ -479,6 +479,8 @@ def _verified_purge_archives(planned):
     """Caller holds the ledger lock until removal of all verified archives."""
     from tools import skill_ledger
 
+    if not planned:
+        return
     saved = {r["id"]: r for r in skill_ledger.list_entries() if isinstance(r.get("id"), str)}
     for p, key, before in planned:
         row = saved.get(key, {})
@@ -548,11 +550,17 @@ def _cmd_purge(args) -> int:
         f"Permanently delete {len(candidates)} archived skill(s)? [y/N] "):
         return 1
     enabled = skill_ledger.ledger_enabled()
-    from contextlib import nullcontext
+    from contextlib import ExitStack
     planned = _purge_checkpoints(candidates, ttl_days) if enabled else []
     # A concurrent append can trim an already verified row. Serialize the final
     # ledger read through removal, but leave slow snapshot capture outside.
-    with skill_ledger._ledger_lock() if enabled else nullcontext():
+    with ExitStack() as locks:
+        if planned:
+            try:
+                locks.enter_context(skill_ledger._ledger_lock())
+            except OSError as e:
+                print(f"curator: cannot lock recovery ledger; purged 0 archived skills: {e}")
+                return 1
         ready = _verified_purge_archives(planned) if enabled else candidates
         purged = attempted = 0
         for p in ready:

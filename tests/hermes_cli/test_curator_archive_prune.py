@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 
 def _ns(**kwargs):
     return SimpleNamespace(**kwargs)
@@ -164,10 +166,40 @@ def test_purge_skips_unreadable_subtree_and_link_without_checkpointing_them(tmp_
     assert [row["skill"] for row in skill_ledger.list_entries()] == ["good"]
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_unavailable_purge_lock_keeps_archive(tmp_path, monkeypatch, capsys, late):
+    import os
+    from hermes_cli import curator
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    root = tmp_path / "skills"
+    archive = root / ".archive" / "alpha"
+    archive.mkdir(parents=True)
+    (archive / "SKILL.md").write_bytes(b"keep")
+    os.utime(archive, (1, 1))
+    lock = root / ".locks" / "ledger.lock"
+    if late:
+        plan = curator._purge_checkpoints
+
+        def block_after_capture(*args):
+            rows = plan(*args)
+            assert rows
+            lock.unlink()
+            lock.mkdir()
+            return rows
+
+        monkeypatch.setattr(curator, "_purge_checkpoints", block_after_capture)
+    else:
+        lock.mkdir(parents=True)
+    assert curator.cli_main(["purge", "--yes", "--days", "30"]) == 1
+    assert (archive / "SKILL.md").read_bytes() == b"keep"
+    assert "purged 0" in capsys.readouterr().out
+
+
+@pytest.mark.platforms("posix")
 def test_purge_holds_ledger_lock_through_removal(tmp_path, monkeypatch):
     import os
     import shutil
-    import pytest
     from hermes_cli import curator
 
     fcntl = pytest.importorskip("fcntl")
